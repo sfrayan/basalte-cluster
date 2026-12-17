@@ -1,0 +1,7 @@
+{
+  "exe": "C:\\Users\\AI\\llama.cpp\\b13414-cuda\\llama-server.exe",
+  "modele": "C:\\Users\\AI\\.ollama\\models\\blobs\\sha256-02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d",
+  "args": ["--host", "127.0.0.1", "--port", "8081", "--alias", "qwen3.5-9b", "-ngl", "99", "-fa", "on",
+           "-np", "4", "-c", "262144", "--kv-unified", "-ctk", "q8_0", "-ctv", "q8_0", "--jinja",
+           "-t", "4", "--cache-ram", "1024"]
+}

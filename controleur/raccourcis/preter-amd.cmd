@@ -1,5 +1,5 @@
 @echo off
-cd /d "%~dp0"
+cd /d "%~dp0.."
 call "%~dp0_python.cmd"
-"%PY%" cluster.py reprendre
+"%PY%" cluster.py preter
 timeout /t 5
