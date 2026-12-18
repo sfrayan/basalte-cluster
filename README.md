@@ -2,7 +2,7 @@
 
 <p align="center">![Licence MIT](https://img.shields.io/badge/licence-MIT-386BFF) ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-00D9FF) ![Python](https://img.shields.io/badge/Python-3.11%2B-925CFF) ![Ollama](https://img.shields.io/badge/Ollama-compatible-111B2B) ![llama.cpp](https://img.shields.io/badge/llama.cpp-RPC-925CFF)</p>
 
-<p align="center"><b>Deux PC, deux cartes graphiques, une seule IA : le contrôleur répartit les demandes, rend la carte au joueur dès qu'une partie commence, et peut fusionner les deux cartes pour un modèle trois fois plus rapide.</b></p>
+<p align="center"><b>Deux PC, deux cartes graphiques, une seule IA : les deux cartes répondent aux agents en même temps, la carte du joueur lui est rendue dès qu'une partie commence, et on peut aussi les fusionner pour un modèle plus gros.</b></p>
 
 ---
 
@@ -20,10 +20,11 @@
 
 Un seul programme Python (`cluster.py`, bibliothèque standard uniquement) qui se place **devant Ollama** :
 
+- 🤝 **Mode travail** : chaque PC fait tourner son propre serveur llama.cpp avec plusieurs places à la fois (4 sur PC-NVIDIA, 3 sur PC-AMD). Jusqu'à 6 ou 7 agents sont servis **en même temps**, et chaque agent revient toujours sur la même carte, où sa consigne reste en mémoire.
 - 🔀 **Relais** : Hermes, la Salle et Job Hunter lui parlent comme à Ollama ou à OpenAI ; il choisit la carte qui répond.
 - 🥇 **File à priorités** : la voix passe avant tout, les tâches de fond attendent.
 - 🎮 **Mode jeu automatique** : un jeu se lance sur le second PC, sa carte est rendue aussitôt ; 10 minutes sans jeu, elle repart à l'IA.
-- 🧩 **Fusion des deux cartes** : un gros modèle (55 milliards de paramètres) réparti sur les deux PC par llama.cpp RPC.
+- 🧩 **Fusion des deux cartes** (au choix) : un gros modèle (55 milliards de paramètres) réparti sur les deux PC par llama.cpp RPC.
 - 🛟 **Secours** : si une machine tombe, les demandes partent sur l'autre ; un chien de garde relance le contrôleur.
 - 📟 **Page de contrôle et alertes Discord** : état des machines, demandes du jour, bouton prêter / reprendre.
 - 💾 **Sauvegarde quotidienne** des deux PC.
@@ -40,28 +41,25 @@ flowchart LR
   S[Salle vocale] -- priorité 0 --> R
   J[Job Hunter] --> R
   subgraph NV[PC-NVIDIA]
-    R[Relais :11500<br/>file à priorités]
-    O1[(Ollama<br/>RTX 3060)]
-    RPC[ggml-rpc-server]
+    R[Relais :11500<br/>file à priorités<br/>même agent = même carte]
+    M1[(llama.cpp<br/>RTX 3060 · 4 places)]
   end
   subgraph AMD[PC-AMD]
     A[Mode auto<br/>détecte les jeux]
-    O2[(Ollama<br/>RX 6700 XT)]
-    L[llama-server<br/>gros modèle]
+    M2[(llama.cpp<br/>RX 6700 XT · 3 places)]
   end
-  R --> O1
-  R -- prêté --> O2
-  R -- fusion --> L
-  L <-->|RPC| RPC
+  R --> M1
+  R -- tunnel SSH, quand il est prêté --> M2
   A -- prêter / reprendre --> R
 ```
 
-Les trois situations (pas prêté, prêté, fusion) et le passage de l'une à l'autre : [docs/fonctionnement.md](docs/fonctionnement.md).
+Les situations (pas prêté, mode travail, fusion) et le passage de l'une à l'autre : [docs/fonctionnement.md](docs/fonctionnement.md).
 
 ## Les chiffres
 
 | Configuration | Vitesse d'écriture |
 |---|---|
+| **Mode travail : 6 demandes à la fois, 3 par PC (qwen3.5 9B)** | **97 jetons/s au total** |
 | qwen3.5 9B sur la RX 6700 XT | 18,7 jetons/s |
 | qwen4 55B (IQ3) sur une seule carte | 22 jetons/s |
 | **qwen4 55B sur les deux cartes (fusion)** | **62 jetons/s** au banc d'essai, 35 en vrai avec 64K de contexte |
@@ -81,8 +79,8 @@ basalte-cluster/
 │       ├── cluster.json          réglages d'exemple (PC principal)
 │       ├── brancher.ps1          branche Hermes et la Salle sur le relais (ou en direct)
 │       ├── relancer-passerelle-au-calme.ps1
-│       ├── lancer-moteur.py      lance un serveur llama.cpp et le relance s'il s'arrête
-│       └── moteur.json           ses réglages
+│       ├── lancer-moteur.py      lance le serveur llama.cpp de PC-NVIDIA (tâche Basalte_IA) et le relance s'il s'arrête
+│       └── moteur.json           ses réglages (modèle, 4 places, contexte)
 ├── docs/                         la documentation
 └── assets/                       les images du README
 ```
@@ -106,6 +104,7 @@ L'installation complète sur les deux PC : [docs/installation.md](docs/installat
 | `mode-auto-oui.cmd` / `mode-auto-non.cmd` | Mode jeu automatique en marche ou en pause |
 | `jeu-detecte.cmd` | Dit ce que le mode auto voit en ce moment |
 | `fusion-oui.cmd` / `fusion-non.cmd` | Utiliser la fusion au prochain prêt, ou non |
+| `python cluster.py moteur oui` / `non` | Sur PC-AMD : servir les agents avec llama.cpp quand il est prêté (mode travail), ou prêter Ollama seul |
 | `etat.cmd` | L'état des deux machines |
 | `choisir-code.cmd` | Choisir le code de la page (seule l'empreinte est gardée) |
 | `controleur.cmd` | Lancer le contrôleur à la main |

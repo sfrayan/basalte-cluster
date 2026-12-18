@@ -1,4 +1,4 @@
-"""Basalte AI Cluster, prototype v0.
+"""Basalte Cluster, prototype v0.
 
 Un seul programme, sans dépendance (Python 3.10+, bibliothèque standard) :
   - il surveille les serveurs Ollama de PC-NVIDIA et de PC-AMD
@@ -33,6 +33,7 @@ import http.client
 import http.server
 import ipaddress
 import json
+import zlib
 import os
 import secrets
 import socketserver
@@ -615,6 +616,20 @@ def preter(conf: dict, par: str) -> str:
                     appel_json(p["url"], "/api/version")
                 except Exception:
                     raise ValueError("L'IA de PC-AMD est arrêtée : lance preter-amd.cmd sur PC-AMD.")
+    elif s.get("moteur", {}).get("actif") and not lire_etat().get("moteur_coupe"):
+        # Mode travail : la carte de PC-AMD sert ses propres agents (llama.cpp, plusieurs réponses à la fois),
+        # en même temps que celle de PC-NVIDIA. Le relais de PC-NVIDIA l'atteint par un tunnel SSH.
+        pid = lire_etat().get("pid_ollama_amd")
+        if pid:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=CREATE_NO_WINDOW)
+            changer_etat(pid_ollama_amd=None)
+        try:
+            msg += " " + demarrer_moteur_amd(conf, s)
+            changer_etat(mode="prete", depuis=time.time(), par=par)
+            return msg + prevenir_controleur(conf, "prete", par)
+        except Exception as err:
+            msg += f" Serveur llama.cpp impossible ({err}) : on prête Ollama seul."
+            return preter_ollama(conf, s, msg, par)
     elif fusion_voulue(s):
         # Mode fusion : la carte de PC-AMD sert au gros modèle, pas à Ollama.
         pid = lire_etat().get("pid_ollama_amd")
@@ -685,7 +700,16 @@ def prevenir_controleur(conf: dict, mode: str, par: str = "") -> str:
 def reprendre(conf: dict, par: str) -> str:
     s = ollama_local(conf)
     if s and (lire_etat().get("fusion_pid_llama") or lire_etat().get("fusion_pid_tunnel")):
-        arreter_fusion(conf, s, par)
+        if s.get("moteur", {}).get("actif"):
+            changer_etat(mode="pas_prete", depuis=time.time(), par=par)
+            prevenir_controleur(conf, "pas_prete", par)   # le relais arrête d'envoyer avant qu'on coupe
+            e = lire_etat()
+            for cle in ("fusion_pid_llama", "fusion_pid_tunnel"):
+                if e.get(cle):
+                    subprocess.run(["taskkill", "/PID", str(e[cle]), "/T", "/F"], capture_output=True, creationflags=CREATE_NO_WINDOW)
+            changer_etat(fusion_pid_llama=None, fusion_pid_tunnel=None)
+        else:
+            arreter_fusion(conf, s, par)
     changer_etat(mode="pas_prete", depuis=time.time(), par=par)
     # Le contrôleur distant arrête d'envoyer des demandes avant qu'on coupe Ollama.
     msg = "PC-AMD repris : plus aucune demande ne lui est envoyée." + prevenir_controleur(conf, "pas_prete", par)
@@ -874,6 +898,28 @@ def arreter_fusion(conf: dict, s: dict, pourquoi: str = "") -> str:
             subprocess.run(["taskkill", "/PID", str(e[cle]), "/T", "/F"], capture_output=True, creationflags=CREATE_NO_WINDOW)
     changer_etat(fusion_pid_llama=None, fusion_pid_tunnel=None)
     return "Fusion arrêtée, la carte de PC-AMD est libre."
+
+
+def demarrer_moteur_amd(conf: dict, s: dict) -> str:
+    mt = s["moteur"]
+    e = lire_etat()
+    for cle in ("fusion_pid_llama", "fusion_pid_tunnel"):
+        if e.get(cle) and processus_vivant(e[cle]):
+            subprocess.run(["taskkill", "/PID", str(e[cle]), "/T", "/F"], capture_output=True, creationflags=CREATE_NO_WINDOW)
+    exe = os.path.expandvars(mt["exe"])
+    pid = lancer_detache([exe, "-m", mt["modele"], "--host", "127.0.0.1", "--port", str(mt.get("port", 8081))] + mt.get("args", []),
+                         str(Path(exe).parent), DOSSIER_JOURNAUX / "moteur-amd.log")
+    changer_etat(fusion_pid_llama=pid)
+    for _ in range(mt.get("chargement_max_s", 300) // 2):
+        if fusion_locale_ok(mt):
+            break
+        if not processus_vivant(pid):
+            raise RuntimeError("llama-server s'est arrêté : voir journaux\\moteur-amd.log")
+        time.sleep(2)
+    else:
+        raise RuntimeError("llama-server ne répond pas")
+    ouvrir_tunnel(conf, mt)
+    return "Son serveur llama.cpp sert les agents en même temps que PC-NVIDIA."
 
 
 def fusion_voulue(s: dict | None) -> bool:
@@ -1122,7 +1168,7 @@ def boucle_auto(conf: dict, une_fois: bool = False, a_blanc: bool = False) -> No
         changer_etat(fusion_pid_llama=None, fusion_pid_tunnel=None, fusion_plantages=plantages)
         journal(f"PC-AMD s'est arrêté pendant la fusion ({len(plantages)} fois en 24 h).")
         if len(plantages) >= 2:
-            changer_etat(fusion_voulue=False)
+            changer_etat(fusion_voulue=False, moteur_coupe=True)
             journal("Deux arrêts en 24 h : fusion désactivée, PC-AMD prêtera son Ollama seul (fusion-oui.cmd pour la remettre).")
     while True:
         try:
@@ -1201,7 +1247,9 @@ def boucle_auto(conf: dict, une_fois: bool = False, a_blanc: bool = False) -> No
             # redémarrage, l'état dit « prêté » mais plus rien ne tourne). Une tentative toutes les 10 min au plus.
             if mode == "prete" and not jeu and not a_blanc and not une_fois:
                 et = lire_etat()
-                if fusion_voulue(s):
+                if s.get("moteur", {}).get("actif") and not et.get("moteur_coupe"):
+                    vivant = processus_vivant(et.get("fusion_pid_llama")) and fusion_locale_ok(s["moteur"])
+                elif fusion_voulue(s):
                     vivant = processus_vivant(et.get("fusion_pid_llama")) and fusion_locale_ok(s["fusion"])
                 else:
                     try:
@@ -1548,6 +1596,13 @@ def fabriquer_gestionnaire(conf: dict, surv: Surveillance):
             if (generation and conf.get("moteurs") and donnees is not None
                     and chemin in ("/api/chat", "/api/generate", "/v1/chat/completions")):
                 cibles = moteurs_pour(conf, modele)
+                if len(cibles) > 1:
+                    # Un même agent revient toujours sur la même carte quand elle est libre : sa consigne
+                    # (âme + outils, ~37 000 caractères) y reste en cache et n'est pas relue à chaque tour.
+                    msgs = donnees.get("messages") or [{"content": donnees.get("system") or donnees.get("prompt", "")}]
+                    debut_consigne = str(msgs[0].get("content", ""))[:4000]
+                    rang = zlib.crc32(debut_consigne.encode("utf-8", "replace")) % len(cibles)
+                    cibles = cibles[rang:] + cibles[:rang]
                 if cibles:
                     return self.relayer_fusion(chemin, donnees, modele, priorite_de(conf, chemin, self.headers), cibles)
             plan = choisir(conf, surv, modele, generation)
@@ -1700,6 +1755,9 @@ def main() -> None:
         conf["pin_hash"] = hacher_pin(pin)
         ecrire_json(FICHIER_REGLAGES, conf)
         return print("Code enregistré (seule son empreinte est gardée).")
+    if cmd == "moteur" and len(sys.argv) > 2:   # sur PC-AMD : servir les agents avec llama.cpp quand prêté, ou non
+        changer_etat(moteur_coupe=sys.argv[2] != "oui")
+        return print("Mode travail activé pour le prochain prêt." if sys.argv[2] == "oui" else "Mode travail coupé : PC-AMD prêtera Ollama seul.")
     if cmd == "retenir" and len(sys.argv) > 2:
         # Retient les nouvelles demandes d'IA au relais (le temps de changer de modèle), ou les relâche.
         changer_etat(fusion="demarrage" if sys.argv[2] == "oui" else None, fusion_depuis=time.time())
