@@ -1,6 +1,6 @@
 ![Basalte Cluster](assets/banniere.png)
 
-<p align="center">![Licence MIT](https://img.shields.io/badge/licence-MIT-386BFF) ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-00D9FF) ![Python](https://img.shields.io/badge/Python-3.11%2B-925CFF) ![Ollama](https://img.shields.io/badge/Ollama-compatible-111B2B) ![llama.cpp](https://img.shields.io/badge/llama.cpp-RPC-925CFF)</p>
+<p align="center"><img alt="Licence MIT" src="https://img.shields.io/badge/licence-MIT-386BFF"> <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-00D9FF"> <img alt="Python" src="https://img.shields.io/badge/Python-3.11%2B-925CFF"> <img alt="Ollama" src="https://img.shields.io/badge/Ollama-compatible-111B2B"> <img alt="llama.cpp" src="https://img.shields.io/badge/llama.cpp-RPC-925CFF"></p>
 
 <p align="center"><b>Deux PC, deux cartes graphiques, une seule IA : les deux cartes répondent aux agents en même temps, la carte du joueur lui est rendue dès qu'une partie commence, et on peut aussi les fusionner pour un modèle plus gros.</b></p>
 
@@ -18,7 +18,7 @@
 
 ## Ce que c'est
 
-Un seul programme Python (`cluster.py`, bibliothèque standard uniquement) qui se place **devant Ollama** :
+Un seul programme Python (`cluster.py`, bibliothèque standard uniquement) qui se place **devant les moteurs d'IA** (llama.cpp et Ollama) :
 
 - 🤝 **Mode travail** : chaque PC fait tourner son propre serveur llama.cpp avec plusieurs places à la fois (4 sur PC-NVIDIA, 3 sur PC-AMD). Jusqu'à 6 ou 7 agents sont servis **en même temps**, et chaque agent revient toujours sur la même carte, où sa consigne reste en mémoire.
 - 🔀 **Relais** : Hermes, la Salle et Job Hunter lui parlent comme à Ollama ou à OpenAI ; il choisit la carte qui répond.
